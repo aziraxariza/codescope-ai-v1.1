@@ -52,30 +52,36 @@ CodeScope AI analyzes any public GitHub repository and gives you:
 
 ## Architecture
 
+The pipeline separates structural code understanding (Neo4j) from semantic retrieval (Qdrant). Both stores are populated from the same Tree-sitter AST extraction and are combined at query time by the GraphRAG agent.
+
+```mermaid
+flowchart TD
+    A["GitHub Repository URL"] --> B["Repository Ingestion<br/>Git clone"]
+    B --> C["Tree-sitter AST Parser<br/>Python · JS/TS · Java · Go<br/>Rust · C/C++ · Ruby · PHP"]
+    C --> D["Extracted Code Entities<br/>Functions · Classes · Call Relationships"]
+
+    D --> E["Graph Construction"]
+    D --> F["Embedding Generation<br/>sentence-transformers<br/>all-MiniLM-L6-v2 · 384 dimensions"]
+
+    E --> G[("Neo4j Aura<br/>Function and Class nodes<br/>CALLS relationships")]
+    F --> H[("Qdrant Cloud<br/>Per-function vectors<br/>Payload: name, file, calls, line")]
+
+    I["User Question"] --> J["FastAPI /chat"]
+    J --> K["GraphRAG Retrieval Agent"]
+    K --> L["Vector Similarity Search<br/>Top 5 relevant functions"]
+    H --> L
+    K --> M["Neo4j Graph Traversal<br/>Expand callers and callees<br/>up to depth 2"]
+    G --> M
+
+    L --> N["Merge + Deduplicate Context<br/>Cap context at 15 functions"]
+    M --> N
+    N --> O["LLM Synthesis<br/>Ollama or Groq"]
+    O --> P["FastAPI Response"]
+    P --> Q["Next.js Frontend<br/>Chat · Architecture · Security"]
 ```
-GitHub URL
-    ↓
-tree-sitter AST Parser
-    ↓
-┌─────────────────────────────────┐
-│         Neo4j Aura              │
-│  Function → CALLS → Function    │
-│  Class → CONTAINS → Function    │
-└─────────────────────────────────┘
-    ↓
-┌─────────────────────────────────┐
-│         Qdrant Cloud            │
-│  sentence-transformers vectors  │
-│  per-function embeddings        │
-└─────────────────────────────────┘
-    ↓
-GraphRAG Pipeline
-  Vector Search + Graph Traversal
-    ↓
-LLM (Ollama / Groq)
-    ↓
-Next.js Frontend
-```
+
+**Data flow:** Repository ingestion and AST parsing happen once during `POST /analyze`. The extracted entities populate Neo4j and Qdrant in parallel logical stages. For each `POST /chat`, Qdrant finds semantically similar functions and Neo4j expands the results with structurally connected callers/callees; the LLM receives the combined context.
+
 ## Project Structure
 
 ```
